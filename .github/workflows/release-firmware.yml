@@ -58,8 +58,8 @@ jobs:
           sha="$(git rev-parse --short=7 HEAD)"
           tag="$RELEASE_TAG"
           mkdir -p "$release_dir"
-          cp build/s3/esp32-arduino.s3.merged.bin "$release_dir/ESP32-S3-${sha}-${tag}.bin"
-          cp build/c3/esp32-arduino.c3.merged.bin "$release_dir/ESP32-C3-${sha}-${tag}.bin"
+          cp build/s3/esp32-arduino.s3.merged.bin "$release_dir/esp32-s3.merged-${sha}-${tag}.bin"
+          cp build/c3/esp32-arduino.c3.merged.bin "$release_dir/esp32-c3.merged-${sha}-${tag}.bin"
           (cd "$release_dir" && sha256sum -- *.bin > SHASUMS.txt)
 
       - name: Create tag if needed
@@ -80,7 +80,7 @@ jobs:
         run: |
           gh release create "$RELEASE_TAG" \
             release-assets/*.bin \
-            release-assets/SHASUMS.txt \
+            release-assets/SHA256SUMS.txt \
             --title "$RELEASE_TAG" \
             --generate-notes \
             --verify-tag
