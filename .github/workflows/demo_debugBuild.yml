@@ -21,8 +21,7 @@ jobs:
         run: ./install-deps.sh
 
       - name: Build debug S3 and C3 firmware
-        run: make debug-c3
-             make debug-s3
+        run: make debug s3 c3
 
       - name: Name firmware and generate checksums
         run: |
