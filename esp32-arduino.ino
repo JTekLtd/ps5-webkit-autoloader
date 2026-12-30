@@ -1065,7 +1065,7 @@ void httpFileHandler()
         return;
     }
 
-    if (gzip && contentType == "application/octet-stream")
+    if (gzip)
         webServer.sendHeader("Content-Encoding", "gzip");
 
     webServer.streamFile(file, contentType);
