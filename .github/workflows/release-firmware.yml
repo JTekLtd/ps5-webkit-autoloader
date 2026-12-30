@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing Git tag to build and publish as a release
+        description: Tag to create from the default branch or publish if it already exists
         required: true
         type: string
 
@@ -18,8 +18,30 @@ jobs:
       - name: Check out source and submodules
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
           submodules: recursive
+
+      - name: Resolve release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          git check-ref-format "refs/tags/$RELEASE_TAG"
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; choose a new tag." >&2
+            exit 1
+          fi
+
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            echo "Building existing tag $RELEASE_TAG"
+            git checkout --detach "$RELEASE_TAG"
+          else
+            echo "Tag $RELEASE_TAG does not exist; building the default branch before creating it."
+          fi
 
       - name: Install build dependencies
         run: ./install-deps.sh
@@ -40,13 +62,22 @@ jobs:
           cp build/c3/esp32-arduino.c3.merged.bin "$release_dir/ESP32-C3-${sha}-${tag}.bin"
           (cd "$release_dir" && sha256sum -- *.bin > SHASUMS.txt)
 
+      - name: Create tag if needed
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            git tag "$RELEASE_TAG"
+            git push origin "refs/tags/$RELEASE_TAG"
+          fi
+
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          git check-ref-format "refs/tags/$RELEASE_TAG"
           gh release create "$RELEASE_TAG" \
             release-assets/*.bin \
             release-assets/SHASUMS.txt \
