@@ -147,8 +147,8 @@ extern "C" int __wrap_esp_tls_server_session_create(esp_tls_cfg_server_t *cfg,
 
 httpd_handle_t httpsServer = NULL;
 
-static const char *AP_SSID = "ESP32_PORTAL";
-static const char *AP_PASSWORD = "12345678";
+static const char *AP_SSID = "JTekLtd_PS32_Portal";
+static const char *AP_PASSWORD = "88888888";
 static const char *PORTAL_REDIRECT_URL = "http://192.168.4.1/";
 
 static const char *PAYLOAD_MIRROR_PREFIX = "/ps5-payloads-mirror/";
