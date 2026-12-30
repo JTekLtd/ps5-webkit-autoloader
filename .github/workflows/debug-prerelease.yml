@@ -21,7 +21,7 @@ jobs:
         run: ./install-deps.sh
 
       - name: Build debug S3 and C3 firmware
-        run: make USB_DEBUG=1 BUILD_DIR="$GITHUB_WORKSPACE/build/debug" s3 c3
+        run: make debug USB_DEBUG=1 BUILD_DIR="$GITHUB_WORKSPACE/build/debug" s3 c3
 
       - name: Name firmware and generate checksums
         run: |
