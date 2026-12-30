@@ -22,7 +22,7 @@ jobs:
 
       - name: Build debug S3 and C3 firmware
         run: make debug-c3
-        run: make debug-s3
+             make debug-s3
 
       - name: Name firmware and generate checksums
         run: |
