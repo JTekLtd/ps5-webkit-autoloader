@@ -181,7 +181,12 @@ check-data:
 	test -x "$(DATA_PREPARER)" || { echo "Error: $(DATA_PREPARER) is not executable" >&2; exit 1; }
 
 check-littlefs: check-data
-	@test -x "$(LITTLEFS_TOOL)" || { echo "Error: mklittlefs was not found" >&2; exit 1; }
+	@if [ ! -x "$(LITTLEFS_TOOL)" ]; then
+		test -f "$(PROJECT_DIR)/mklittlefs/Makefile" || { echo "Error: mklittlefs source was not found (initialize submodules with git submodule update --init --recursive)" >&2; exit 1; }
+		echo "Building mklittlefs..."
+		$(MAKE) -C "$(PROJECT_DIR)/mklittlefs"
+	fi
+	@test -x "$(LITTLEFS_TOOL)" || { echo "Error: mklittlefs build did not produce $(LITTLEFS_TOOL)" >&2; exit 1; }
 
 check: check-littlefs
 	@command -v $(ARDUINO_CLI) >/dev/null

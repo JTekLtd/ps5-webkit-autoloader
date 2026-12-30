@@ -34,10 +34,12 @@ Open the [PS5 / PS4 ESP32 Firmware Installer](https://owendswang.github.io/ps5-w
 
 - Arduino CLI
 - Arduino ESP32 core 2.0.11
+- GNU Make and a C/C++ toolchain (used to build `mklittlefs`)
 
-Install the Arduino CLI and required core:
+Initialize the submodules, then install the Arduino CLI, required core, and build tools:
 
 ```sh
+git submodule update --init --recursive
 ./install-deps.sh
 ```
 
