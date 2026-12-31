@@ -1,0 +1,432 @@
+name: Prebuild ESP32 Dependencies
+
+on:
+  workflow_dispatch:
+    inputs:
+      core_version:
+        description: "ESP32 Arduino core version (defaults to install-deps.sh or 2.0.11)"
+        required: false
+        type: string
+        default: ""
+      release_tag:
+        description: "Custom GitHub Release tag (defaults to esp32-<version>-linux-amd64)"
+        required: false
+        type: string
+        default: ""
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - "install-deps.sh"
+      - ".github/workflows/prebuild-deps.yml"
+    tags:
+      - "esp32-*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: prebuild-deps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prebuild-linux-amd64:
+    # Pin to Ubuntu 24.04 (linux/amd64); switch to ubuntu-22.04 if targeting older glibc hosts.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve build configuration
+        id: config
+        env:
+          INPUT_CORE_VERSION: ${{ inputs.core_version }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          CORE_VERSION="$INPUT_CORE_VERSION"
+          if [ -z "$CORE_VERSION" ] && [ -f "install-deps.sh" ]; then
+            CORE_VERSION="$(sed -n 's/^CORE_VERSION="\([^"]*\)".*/\1/p' install-deps.sh | head -n1)"
+          fi
+          CORE_VERSION="${CORE_VERSION:-2.0.11}"
+
+          ARDUINO_INDEX=""
+          if [ -f "install-deps.sh" ]; then
+            ARDUINO_INDEX="$(sed -n 's/^ARDUINO_INDEX="\([^"]*\)".*/\1/p' install-deps.sh | head -n1)"
+          fi
+          ARDUINO_INDEX="${ARDUINO_INDEX:-https://espressif.github.io/arduino-esp32/package_esp32_index.json}"
+
+          if [ -n "$INPUT_RELEASE_TAG" ]; then
+            RELEASE_TAG="$INPUT_RELEASE_TAG"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            RELEASE_TAG="$REF_NAME"
+          else
+            RELEASE_TAG="esp32-${CORE_VERSION}-linux-amd64"
+          fi
+
+          ARCHIVE_NAME="esp32-${CORE_VERSION}-deps-linux-amd64.tar.gz"
+
+          {
+            echo "core_version=$CORE_VERSION"
+            echo "arduino_index=$ARDUINO_INDEX"
+            echo "release_tag=$RELEASE_TAG"
+            echo "archive_name=$ARCHIVE_NAME"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "CORE_VERSION=$CORE_VERSION"
+          echo "ARDUINO_INDEX=$ARDUINO_INDEX"
+          echo "RELEASE_TAG=$RELEASE_TAG"
+          echo "ARCHIVE_NAME=$ARCHIVE_NAME"
+
+      - name: Install dependencies
+        env:
+          CORE_VERSION: ${{ steps.config.outputs.core_version }}
+          ARDUINO_INDEX: ${{ steps.config.outputs.arduino_index }}
+        run: |
+          set -euo pipefail
+
+          SCRIPT_CORE_VERSION=""
+          if [ -f "install-deps.sh" ]; then
+            SCRIPT_CORE_VERSION="$(sed -n 's/^CORE_VERSION="\([^"]*\)".*/\1/p' install-deps.sh | head -n1)"
+          fi
+
+          if [ -f "install-deps.sh" ] && [ "$CORE_VERSION" = "$SCRIPT_CORE_VERSION" ]; then
+            echo "Running repository install-deps.sh"
+            bash ./install-deps.sh
+          else
+            echo "Running embedded install-deps.sh logic for esp32:esp32@$CORE_VERSION"
+            ARDUINO_DATA_DIR="$HOME/.arduino15-esp32-2"
+            ARDUINO_STAGING_DIR="$HOME/.arduino15/staging"
+            ARDUINO_CONFIG="$HOME/.arduino15/arduino-cli-esp32-2.yaml"
+
+            sudo apt-get update
+            sudo apt-get install -y \
+              build-essential \
+              ca-certificates \
+              curl \
+              git \
+              jq \
+              nodejs \
+              npm \
+              openssl \
+              python3 \
+              unzip \
+              xz-utils
+
+            sudo npm install --global \
+              clean-css-cli \
+              html-minifier-terser \
+              svgo \
+              terser
+
+            if ! command -v arduino-cli >/dev/null 2>&1; then
+              TMP_DIR="$(mktemp -d)"
+              trap 'rm -rf "$TMP_DIR"' EXIT
+
+              mkdir -p "$TMP_DIR/bin"
+
+              curl -fsSL \
+                https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh \
+                -o "$TMP_DIR/install.sh"
+
+              BINDIR="$TMP_DIR/bin" sh "$TMP_DIR/install.sh"
+
+              sudo install -m 755 \
+                "$TMP_DIR/bin/arduino-cli" \
+                /usr/local/bin/arduino-cli
+            fi
+
+            mkdir -p "$ARDUINO_DATA_DIR" "$ARDUINO_STAGING_DIR"
+
+            cat > "$ARDUINO_CONFIG" <<EOF
+          directories:
+            data: $ARDUINO_DATA_DIR
+            downloads: $ARDUINO_STAGING_DIR
+          board_manager:
+            additional_urls:
+              - $ARDUINO_INDEX
+          EOF
+
+            arduino-cli --config-file "$ARDUINO_CONFIG" core update-index
+
+            INSTALLED_VERSION="$(
+              arduino-cli --config-file "$ARDUINO_CONFIG" core list |
+              awk '$1 == "esp32:esp32" {print $2}'
+            )"
+
+            if [ "$INSTALLED_VERSION" != "$CORE_VERSION" ]; then
+              arduino-cli --config-file "$ARDUINO_CONFIG" core install "esp32:esp32@$CORE_VERSION"
+            fi
+          fi
+
+      - name: Stage and package prebuilt bundle
+        env:
+          CORE_VERSION: ${{ steps.config.outputs.core_version }}
+          ARDUINO_INDEX: ${{ steps.config.outputs.arduino_index }}
+          ARCHIVE_NAME: ${{ steps.config.outputs.archive_name }}
+          RELEASE_TAG: ${{ steps.config.outputs.release_tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          ARDUINO_DATA_DIR="$HOME/.arduino15-esp32-2"
+          ARDUINO_CONFIG="$HOME/.arduino15/arduino-cli-esp32-2.yaml"
+          DIST_DIR="$RUNNER_TEMP/dist"
+          STAGE_DIR="$RUNNER_TEMP/stage/esp32-deps"
+
+          rm -rf "$DIST_DIR" "$RUNNER_TEMP/stage"
+          mkdir -p "$DIST_DIR" "$STAGE_DIR/bin" "$STAGE_DIR/npm-global"
+
+          # 1. arduino-cli binary
+          install -m 755 "$(command -v arduino-cli)" "$STAGE_DIR/bin/arduino-cli"
+
+          # 2. ESP32 Arduino data directory (exclude download staging/tmp caches to shrink bundle)
+          mkdir -p "$STAGE_DIR/arduino15-esp32-2"
+          tar -C "$ARDUINO_DATA_DIR" \
+            --exclude='./staging' \
+            --exclude='./tmp' \
+            -cf - . | tar -C "$STAGE_DIR/arduino15-esp32-2" -xf -
+
+          # 3. Portable global npm packages (preserves relative bin -> ../lib/node_modules symlinks)
+          npm install --global --prefix "$STAGE_DIR/npm-global" \
+            clean-css-cli \
+            html-minifier-terser \
+            svgo \
+            terser
+
+          # 4. Write build metadata
+          {
+            echo "Built at (UTC): $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            echo "OS: $(lsb_release -ds 2>/dev/null || uname -sr)"
+            echo "Arch: $(uname -m)"
+            echo "arduino-cli: $(arduino-cli version)"
+            echo "ESP32 index: $ARDUINO_INDEX"
+            echo "Core list:"
+            arduino-cli --config-file "$ARDUINO_CONFIG" core list
+            echo "node: $(node -v)"
+            echo "npm: $(npm -v)"
+            echo "npm globals:"
+            npm list --global --prefix "$STAGE_DIR/npm-global" --depth=0
+          } > "$STAGE_DIR/BUILD_INFO.txt"
+
+          # 5. Generate portable restore.sh (regenerates arduino-cli YAML for target user's $HOME)
+          cat > "$STAGE_DIR/restore.sh" <<EOF
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          CORE_VERSION="${CORE_VERSION}"
+          ARDUINO_INDEX="${ARDUINO_INDEX}"
+          EOF
+
+          cat >> "$STAGE_DIR/restore.sh" <<'RESTORE_EOF'
+          SKIP_APT=0
+          for arg in "$@"; do
+            case "$arg" in
+              --skip-apt)
+                SKIP_APT=1
+                ;;
+              -h|--help)
+                echo "Usage: bash restore.sh [--skip-apt]"
+                exit 0
+                ;;
+              *)
+                echo "Unknown option: $arg" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+          if [ "$(uname -m)" != "x86_64" ]; then
+            echo "Error: this prebuilt bundle targets linux/amd64 (x86_64), got $(uname -m)." >&2
+            exit 1
+          fi
+
+          SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+          for required in \
+            "$SCRIPT_DIR/bin/arduino-cli" \
+            "$SCRIPT_DIR/arduino15-esp32-2" \
+            "$SCRIPT_DIR/npm-global"; do
+            if [ ! -e "$required" ]; then
+              echo "Error: missing bundle component: $required" >&2
+              exit 1
+            fi
+          done
+
+          if [ "$(id -u)" -eq 0 ]; then
+            SUDO=""
+          else
+            SUDO="sudo"
+          fi
+
+          if [ "$SKIP_APT" -eq 0 ]; then
+            $SUDO apt-get update
+            $SUDO apt-get install -y \
+              build-essential \
+              ca-certificates \
+              curl \
+              git \
+              jq \
+              nodejs \
+              npm \
+              openssl \
+              python3 \
+              unzip \
+              xz-utils
+          fi
+
+          $SUDO install -m 755 "$SCRIPT_DIR/bin/arduino-cli" /usr/local/bin/arduino-cli
+
+          NPM_PREFIX="$(npm prefix -g)"
+          NPM_SUDO=""
+          if [ ! -w "$NPM_PREFIX" ] && [ "$(id -u)" -ne 0 ]; then
+            NPM_SUDO="sudo"
+          fi
+          $NPM_SUDO mkdir -p "$NPM_PREFIX/lib/node_modules" "$NPM_PREFIX/bin"
+          for pkg in clean-css-cli html-minifier-terser svgo terser; do
+            if [ -d "$SCRIPT_DIR/npm-global/lib/node_modules/$pkg" ]; then
+              $NPM_SUDO rm -rf "$NPM_PREFIX/lib/node_modules/$pkg"
+              $NPM_SUDO cp -a "$SCRIPT_DIR/npm-global/lib/node_modules/$pkg" "$NPM_PREFIX/lib/node_modules/$pkg"
+            fi
+          done
+          if [ -d "$SCRIPT_DIR/npm-global/bin" ]; then
+            for bin_entry in "$SCRIPT_DIR/npm-global/bin"/*; do
+              [ -e "$bin_entry" ] || [ -L "$bin_entry" ] || continue
+              $NPM_SUDO cp -af "$bin_entry" "$NPM_PREFIX/bin/"
+            done
+          fi
+
+          ARDUINO_DATA_DIR="$HOME/.arduino15-esp32-2"
+          ARDUINO_STAGING_DIR="$HOME/.arduino15/staging"
+          ARDUINO_CONFIG="$HOME/.arduino15/arduino-cli-esp32-2.yaml"
+
+          mkdir -p "$HOME/.arduino15" "$ARDUINO_STAGING_DIR"
+          rm -rf "$ARDUINO_DATA_DIR"
+          cp -a "$SCRIPT_DIR/arduino15-esp32-2" "$ARDUINO_DATA_DIR"
+
+          cat > "$ARDUINO_CONFIG" <<YAML_EOF
+          directories:
+            data: $ARDUINO_DATA_DIR
+            downloads: $ARDUINO_STAGING_DIR
+          board_manager:
+            additional_urls:
+              - $ARDUINO_INDEX
+          YAML_EOF
+
+          echo
+          echo "=== Verification ==="
+          arduino-cli --config-file "$ARDUINO_CONFIG" version
+          arduino-cli --config-file "$ARDUINO_CONFIG" core list
+          echo "ESP32 expected version: $CORE_VERSION"
+          for cmd in cleancss html-minifier-terser svgo terser; do
+            printf "%s: %s\n" "$cmd" "$(command -v "$cmd")"
+          done
+          RESTORE_EOF
+
+          chmod 755 "$STAGE_DIR/restore.sh"
+          cp -a "$STAGE_DIR/restore.sh" "$DIST_DIR/restore.sh"
+
+          # 6. Compress into standard .tar.gz (use pigz when available for faster CI builds)
+          if command -v pigz >/dev/null 2>&1; then
+            tar -C "$RUNNER_TEMP/stage" -cf - esp32-deps | pigz -6 > "$DIST_DIR/$ARCHIVE_NAME"
+          else
+            tar -C "$RUNNER_TEMP/stage" -czf "$DIST_DIR/$ARCHIVE_NAME" esp32-deps
+          fi
+
+          # 7. Verify archive integrity & GitHub Releases 2 GiB single-asset limit
+          ARCHIVE_BYTES="$(stat -c%s "$DIST_DIR/$ARCHIVE_NAME")"
+          MAX_BYTES=$((2000 * 1024 * 1024))
+          echo "Archive size: $(du -h "$DIST_DIR/$ARCHIVE_NAME" | awk '{print $1}') ($ARCHIVE_BYTES bytes)"
+          if [ "$ARCHIVE_BYTES" -gt "$MAX_BYTES" ]; then
+            echo "Error: archive exceeds GitHub Releases ~2 GiB asset limit." >&2
+            exit 1
+          fi
+          tar -tzf "$DIST_DIR/$ARCHIVE_NAME" >/dev/null
+
+          # 8. Generate SHA256SUMS
+          (
+            cd "$DIST_DIR"
+            sha256sum "$ARCHIVE_NAME" restore.sh > SHA256SUMS
+          )
+          cat "$DIST_DIR/SHA256SUMS"
+
+          # 9. Generate release notes
+          cat > "$RUNNER_TEMP/release-notes.md" <<NOTES_EOF
+          Prebuilt ESP32 Arduino (\`esp32:esp32@${CORE_VERSION}\`) and web minification toolchain bundle for **linux/amd64**.
+
+          ### Included in \`${ARCHIVE_NAME}\`
+          - \`arduino-cli\` (installed to \`/usr/local/bin/arduino-cli\`)
+          - \`esp32:esp32@${CORE_VERSION}\` data directory (\`\$HOME/.arduino15-esp32-2\`, excluding download staging caches)
+          - Global npm tools: \`clean-css-cli\` (\`cleancss\`), \`html-minifier-terser\`, \`svgo\`, \`terser\`
+          - \`restore.sh\` (re-installs apt deps unless \`--skip-apt\` is passed, restores binaries/core, and regenerates \`\$HOME/.arduino15/arduino-cli-esp32-2.yaml\`)
+          - \`BUILD_INFO.txt\`
+
+          ### Usage on target machine (Ubuntu/Debian x86_64)
+          \`\`\`bash
+          curl -fSLO https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${ARCHIVE_NAME}
+          curl -fSLO https://github.com/${REPO}/releases/download/${RELEASE_TAG}/SHA256SUMS
+          sha256sum -c --ignore-missing SHA256SUMS
+          tar -xzf ${ARCHIVE_NAME}
+          bash esp32-deps/restore.sh
+          # Pass --skip-apt if system apt packages are already installed:
+          # bash esp32-deps/restore.sh --skip-apt
+          \`\`\`
+
+          ### Build info
+          \`\`\`text
+          $(cat "$STAGE_DIR/BUILD_INFO.txt")
+          \`\`\`
+          NOTES_EOF
+
+      - name: Smoke test restore script
+        env:
+          ARCHIVE_NAME: ${{ steps.config.outputs.archive_name }}
+        run: |
+          set -euo pipefail
+          TEST_HOME="$RUNNER_TEMP/test-home"
+          TEST_EXTRACT="$RUNNER_TEMP/test-extract"
+          mkdir -p "$TEST_HOME" "$TEST_EXTRACT"
+          tar -xzf "$RUNNER_TEMP/dist/$ARCHIVE_NAME" -C "$TEST_EXTRACT"
+          bash -n "$TEST_EXTRACT/esp32-deps/restore.sh"
+          HOME="$TEST_HOME" bash "$TEST_EXTRACT/esp32-deps/restore.sh" --skip-apt
+          test -f "$TEST_HOME/.arduino15/arduino-cli-esp32-2.yaml"
+          grep -q "$TEST_HOME/.arduino15-esp32-2" "$TEST_HOME/.arduino15/arduino-cli-esp32-2.yaml"
+
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.config.outputs.release_tag }}
+          CORE_VERSION: ${{ steps.config.outputs.core_version }}
+          ARCHIVE_NAME: ${{ steps.config.outputs.archive_name }}
+        run: |
+          set -euo pipefail
+          DIST_DIR="$RUNNER_TEMP/dist"
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          TITLE="ESP32 ${CORE_VERSION} Prebuilt Deps (linux/amd64)"
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Updating existing release: $RELEASE_TAG"
+            gh release upload "$RELEASE_TAG" \
+              "$DIST_DIR/$ARCHIVE_NAME" \
+              "$DIST_DIR/restore.sh" \
+              "$DIST_DIR/SHA256SUMS" \
+              --clobber
+            gh release edit "$RELEASE_TAG" \
+              --title "$TITLE" \
+              --notes-file "$NOTES_FILE"
+          else
+            echo "Creating new release: $RELEASE_TAG"
+            gh release create "$RELEASE_TAG" \
+              "$DIST_DIR/$ARCHIVE_NAME" \
+              "$DIST_DIR/restore.sh" \
+              "$DIST_DIR/SHA256SUMS" \
+              --title "$TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --target "$GITHUB_SHA"
+          fi
