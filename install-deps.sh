@@ -9,6 +9,46 @@ ARDUINO_DATA_DIR="$HOME/.arduino15-esp32-2"
 ARDUINO_STAGING_DIR="$HOME/.arduino15/staging"
 ARDUINO_CONFIG="$HOME/.arduino15/arduino-cli-esp32-2.yaml"
 
+ARDUINO_CLI=(
+    arduino-cli
+    --config-file "$ARDUINO_CONFIG"
+)
+
+has_preinstalled_toolchain() {
+    local cmd
+
+    for cmd in \
+        arduino-cli \
+        cleancss \
+        html-minifier-terser \
+        svgo \
+        terser \
+        curl \
+        git \
+        g++ \
+        jq \
+        make \
+        node \
+        npm \
+        openssl \
+        python3 \
+        unzip \
+        xz; do
+        command -v "$cmd" >/dev/null 2>&1 || return 1
+    done
+
+    [ -f "$ARDUINO_CONFIG" ] &&
+        [ -d "$ARDUINO_DATA_DIR/packages/esp32/hardware/esp32/$CORE_VERSION" ] &&
+        "${ARDUINO_CLI[@]}" core list >/dev/null 2>&1
+}
+
+if has_preinstalled_toolchain; then
+    echo "Using preinstalled ESP32 build dependencies."
+    "${ARDUINO_CLI[@]}" version
+    "${ARDUINO_CLI[@]}" core list
+    exit 0
+fi
+
 if [ "$(id -u)" -eq 0 ]; then
     SUDO=""
 else
@@ -63,11 +103,6 @@ board_manager:
   additional_urls:
     - $ARDUINO_INDEX
 EOF
-
-ARDUINO_CLI=(
-    arduino-cli
-    --config-file "$ARDUINO_CONFIG"
-)
 
 "${ARDUINO_CLI[@]}" core update-index
 
