@@ -43,8 +43,6 @@ git submodule update --init --recursive
 ./install-deps.sh
 ```
 
-GitHub Actions firmware builds use the prebuilt [`ghcr.io/jtekltd/esp32-deps:v1`](https://github.com/orgs/JTekLtd/packages/container/package/esp32-deps) image. `install-deps.sh` detects its preinstalled toolchain and skips downloading dependencies; on a local machine it installs missing dependencies as before.
-
 ## Build
 
 ```sh
