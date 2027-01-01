@@ -10,16 +10,12 @@
 #include "esp_idf_version.h"
 #include "server_certs.h"
 
-#ifdef S3_LCD
-#include "s3-lcd.h"
-#endif
-
 #ifdef S3_SD
 #include "s3-sd.h"
 #include <StreamString.h>
 #endif
 
-#if defined(S3_LCD) || defined(LED_PIN)
+#ifdef LED_PIN
 #include <atomic>
 #include "esp_netif.h"
 #endif
@@ -175,24 +171,14 @@ static const char *NO_CACHE_VALUE =
 // Initialized before either server starts; stable for the entire boot.
 static char manifestVersion[17];
 
-#if defined(S3_LCD) || defined(LED_PIN)
-static std::atomic<esp_netif_t *> activityInterface{nullptr};
-#ifdef S3_LCD
-static std::atomic<uint32_t> lcdActivityPending{0};
-#endif
 #ifdef LED_PIN
+static std::atomic<esp_netif_t *> activityInterface{nullptr};
 static std::atomic<uint32_t> ledActivityPending{0};
-#endif
 
 static void recordWifiActivity(esp_netif_t *netif, size_t len, esp_err_t result)
 {
     if (result == ESP_OK && len > 0 && netif && netif == activityInterface.load(std::memory_order_relaxed)) {
-#ifdef S3_LCD
-        lcdActivityPending.store(1, std::memory_order_relaxed);
-#endif
-#ifdef LED_PIN
         ledActivityPending.store(1, std::memory_order_relaxed);
-#endif
     }
 }
 
@@ -1197,10 +1183,6 @@ void setup()
     Serial.println();
     Serial.println("BOOT");
 
-#ifdef S3_LCD
-    s3Lcd::begin(AP_SSID, AP_PASSWORD, "WebKit Autoloader", "v0.8.4-0");
-#endif
-
 #ifdef S3_SD
     s3Sd::begin();
 #endif
@@ -1222,7 +1204,7 @@ void setup()
     // esp_wifi_set_max_tx_power(78);
     WiFi.mode(WIFI_AP);
 
-#if defined(S3_LCD) || defined(LED_PIN)
+#ifdef LED_PIN
     activityInterface.store(esp_netif_get_handle_from_ifkey("WIFI_AP_DEF"), std::memory_order_relaxed);
 #endif
 
@@ -1248,9 +1230,6 @@ void setup()
     );
 
     if (!apResult) {
-#ifdef S3_LCD
-        s3Lcd::showNetwork("Wi-Fi failed");
-#endif
         while (true) {
             delay(1000);
         }
@@ -1300,20 +1279,7 @@ void setup()
 
     Serial.println("Starting HTTPS Server");
 
-#ifdef S3_LCD
-    const bool httpsReady = setupHttpsServer();
-    const char *warning = nullptr;
-    if (!storageReady) {
-        warning = "Storage unavailable";
-    } else if (!dnsResult) {
-        warning = "DNS unavailable";
-    } else if (!httpsReady) {
-        warning = "HTTPS unavailable";
-    }
-    s3Lcd::showNetwork(warning);
-#else
     setupHttpsServer();
-#endif
 
     Serial.println("READY");
 }
@@ -1321,9 +1287,6 @@ void setup()
 void loop()
 {
     dnsServer.processNextRequest();
-#ifdef S3_LCD
-    s3Lcd::update(lcdActivityPending.exchange(0, std::memory_order_relaxed) != 0);
-#endif
 #ifdef LED_PIN
     if (!ledTimerRunning) {
         ledTimerTick(nullptr);
