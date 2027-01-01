@@ -59,8 +59,8 @@ jobs:
           c3_sha="$(sha256sum build/c3/esp32-arduino.c3.merged.bin | awk '{print substr(tolower($1), 1, 7)}')"
           tag="$RELEASE_TAG"
           mkdir -p "$release_dir"
-          cp build/s3/esp32-arduino.s3.merged.bin "$release_dir/esp32-s3.merged-${s3_sha}-${tag}.bin"
-          cp build/c3/esp32-arduino.c3.merged.bin "$release_dir/esp32-c3.merged-${c3_sha}-${tag}.bin"
+          cp build/s3/esp32-arduino.s3.merged.bin "$release_dir/ps5-esp32s3.merged.${s3_sha}.${tag}.bin"
+          cp build/c3/esp32-arduino.c3.merged.bin "$release_dir/ps5-esp32c3.merged.${c3_sha}.${tag}.bin"
           (cd "$release_dir" && sha256sum -- *.bin > SHA256SUMS.txt)
 
       - name: Create tag if needed
