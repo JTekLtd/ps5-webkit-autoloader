@@ -19,7 +19,6 @@ COMMON_BUILD_DIR := $(BUILD_DIR)/common
 PICO_BUILD_DIR := $(BUILD_DIR)/pico
 S2_BUILD_DIR := $(BUILD_DIR)/s2
 S3_BUILD_DIR := $(BUILD_DIR)/s3
-S3_LCD_BUILD_DIR := $(BUILD_DIR)/s3-lcd
 USB_DEBUG ?= 0
 SD_USB_MSC ?= 1
 ifeq ($(SD_USB_MSC),0)
@@ -31,7 +30,6 @@ ifeq ($(USB_DEBUG),1)
 S3_SD_SUFFIX := $(S3_SD_SUFFIX)-debug
 endif
 S3_SD_BUILD_DIR := $(BUILD_DIR)/s3-sd$(S3_SD_SUFFIX)
-S3_LCD_SD_BUILD_DIR := $(BUILD_DIR)/s3-lcd-sd$(S3_SD_SUFFIX)
 C3_BUILD_DIR := $(BUILD_DIR)/c3
 PICO_SKETCH_DIR := $(PICO_BUILD_DIR)/sketch/$(PROJECT_NAME)
 S2_SKETCH_DIR := $(S2_BUILD_DIR)/sketch/$(PROJECT_NAME)
@@ -96,13 +94,8 @@ S2_PARTITIONS := $(S2_BUILD_DIR)/$(PROJECT_NAME).ino.partitions.bin
 S2_MERGED := $(S2_BUILD_DIR)/$(PROJECT_NAME).s2.merged.bin
 S3_APP := $(S3_BUILD_DIR)/$(PROJECT_NAME).ino.bin
 S3_MERGED := $(S3_BUILD_DIR)/$(PROJECT_NAME).s3.merged.bin
-S3_LCD_APP := $(S3_LCD_BUILD_DIR)/$(PROJECT_NAME).ino.bin
-S3_LCD_MERGED := $(S3_LCD_BUILD_DIR)/$(PROJECT_NAME).s3-lcd.merged.bin
-S3_LCD_HEADERS := $(PROJECT_DIR)/s3-lcd.h $(PROJECT_DIR)/s3-lcd-ui.h
 S3_SD_APP := $(S3_SD_BUILD_DIR)/$(PROJECT_NAME).ino.bin
 S3_SD_MERGED := $(S3_SD_BUILD_DIR)/$(PROJECT_NAME).s3-sd.merged.bin
-S3_LCD_SD_APP := $(S3_LCD_SD_BUILD_DIR)/$(PROJECT_NAME).ino.bin
-S3_LCD_SD_MERGED := $(S3_LCD_SD_BUILD_DIR)/$(PROJECT_NAME).s3-lcd-sd.merged.bin
 S3_SD_HEADER := $(PROJECT_DIR)/s3-sd.h
 S3_FATFS_DIR := $(PROJECT_DIR)/libraries/S3FatFs
 S3_FATFS_FILES := $(wildcard $(S3_FATFS_DIR)/src/*) $(S3_FATFS_DIR)/library.properties
@@ -116,7 +109,7 @@ C3_BOOTLOADER := $(C3_BUILD_DIR)/$(PROJECT_NAME).ino.bootloader.bin
 C3_PARTITIONS := $(C3_BUILD_DIR)/$(PROJECT_NAME).ino.partitions.bin
 C3_MERGED := $(C3_BUILD_DIR)/$(PROJECT_NAME).c3.merged.bin
 
-.PHONY: all debug debug-s2 pico pico-8m s2 s3 s3-lcd s3-sd s3-lcd-sd c3 littlefs datadir minimize check check-minimize check-data check-littlefs clean FORCE
+.PHONY: all debug debug-s2 pico pico-8m s2 s3 s3-sd c3 littlefs datadir minimize check check-minimize check-data check-littlefs clean FORCE
 
 all: check $(PICO_MERGED) $(S2_MERGED) $(S3_MERGED) $(C3_MERGED)
 	@echo
@@ -141,14 +134,8 @@ s2: check $(S2_MERGED)
 s3: check $(S3_MERGED)
 	@ls -lh "$(S3_MERGED)"
 
-s3-lcd: check $(S3_LCD_MERGED)
-	@ls -lh "$(S3_LCD_MERGED)"
-
 s3-sd: check $(S3_SD_MERGED)
 	@ls -lh "$(S3_SD_MERGED)"
-
-s3-lcd-sd: check $(S3_LCD_SD_MERGED)
-	@ls -lh "$(S3_LCD_SD_MERGED)"
 
 c3: check $(C3_MERGED)
 	@ls -lh "$(C3_MERGED)"
@@ -262,17 +249,12 @@ $(S2_APP): $(PROJECT_DIR)/$(PROJECT_NAME).ino $(SERVER_HEADER) $(PROJECT_DIR)/pa
 	size=$$(stat -c %s "$(S2_APP)")
 	test "$$size" -le "$(APP_PARTITION_SIZE)" || { echo "Error: S2 application exceeds the 1 MB partition: $$size bytes" >&2; exit 1; }
 
-$(S3_LCD_APP) $(S3_LCD_SD_APP): private S3_BOARD_FLAGS += -DS3_LCD
-$(S3_LCD_APP) $(S3_LCD_SD_APP): private S3_BOARD_HEADERS += $(foreach header,$(S3_LCD_HEADERS),"$(header)")
-$(S3_LCD_APP) $(S3_LCD_SD_APP): private S3_BOARD_LINK := --build-property "compiler.c.elf.extra_flags=$(WIFI_ACTIVITY_LINK_FLAGS)"
-$(S3_LCD_APP) $(S3_LCD_SD_APP): $(S3_LCD_HEADERS)
+$(S3_SD_APP): private S3_BOARD_FLAGS += -DS3_SD -DSD_USB_MSC=$(SD_USB_MSC)
+$(S3_SD_APP): private S3_BOARD_HEADERS += "$(S3_SD_HEADER)"
+$(S3_SD_APP): private S3_BOARD_LIBRARIES := --library "$(S3_FATFS_DIR)"
+$(S3_SD_APP): $(S3_SD_HEADER) $(S3_FATFS_FILES)
 
-$(S3_SD_APP) $(S3_LCD_SD_APP): private S3_BOARD_FLAGS += -DS3_SD -DSD_USB_MSC=$(SD_USB_MSC)
-$(S3_SD_APP) $(S3_LCD_SD_APP): private S3_BOARD_HEADERS += "$(S3_SD_HEADER)"
-$(S3_SD_APP) $(S3_LCD_SD_APP): private S3_BOARD_LIBRARIES := --library "$(S3_FATFS_DIR)"
-$(S3_SD_APP) $(S3_LCD_SD_APP): $(S3_SD_HEADER) $(S3_FATFS_FILES)
-
-$(S3_APP) $(S3_LCD_APP) $(S3_SD_APP) $(S3_LCD_SD_APP): $(PROJECT_DIR)/$(PROJECT_NAME).ino $(SERVER_HEADER) $(PROJECT_DIR)/partitions.csv Makefile $(DNS_LIBRARY_STAMP)
+$(S3_APP) $(S3_SD_APP): $(PROJECT_DIR)/$(PROJECT_NAME).ino $(SERVER_HEADER) $(PROJECT_DIR)/partitions.csv Makefile $(DNS_LIBRARY_STAMP)
 	@sketch_dir="$(@D)/sketch/$(PROJECT_NAME)"
 	rm -rf "$$sketch_dir"
 	mkdir -p "$$sketch_dir"
@@ -283,7 +265,6 @@ $(S3_APP) $(S3_LCD_APP) $(S3_SD_APP) $(S3_LCD_SD_APP): $(PROJECT_DIR)/$(PROJECT_
 	    --fqbn "$(S3_FQBN)" \
 	    $(S3_BOARD_LIBRARIES) \
 	    --build-property "compiler.cpp.extra_flags=$(USB_DEBUG_FLAG) $(S3_BOARD_FLAGS)" \
-	    $(S3_BOARD_LINK) \
 	    --output-dir "$(@D)" \
 	    --build-property "build.partitions=partitions" \
 	    --build-property "build.filesystem=littlefs" \
@@ -376,11 +357,9 @@ $(S2_MERGED): $(S2_APP) $(LITTLEFS_IMAGE)
 	test "$$(stat -c %s "$(S2_MERGED)")" -eq "$(FLASH_SIZE)"
 
 $(S3_MERGED): $(S3_APP)
-$(S3_LCD_MERGED): $(S3_LCD_APP)
 $(S3_SD_MERGED): $(S3_SD_APP)
-$(S3_LCD_SD_MERGED): $(S3_LCD_SD_APP)
 
-$(S3_MERGED) $(S3_LCD_MERGED) $(S3_SD_MERGED) $(S3_LCD_SD_MERGED): $(LITTLEFS_IMAGE)
+$(S3_MERGED) $(S3_SD_MERGED): $(LITTLEFS_IMAGE)
 	@python3 "$(ESPTOOL)" \
 	    --chip esp32s3 \
 	    merge_bin \
