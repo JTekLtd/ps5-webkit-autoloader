@@ -9,10 +9,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/jtekltd/esp32-deps:v1
-    env:
-      HOME: /root
     steps:
       - name: Check out source and submodules
         uses: actions/checkout@v4
@@ -44,11 +40,6 @@ jobs:
           set -euo pipefail
           git tag "$DEBUG_TAG" "$GITHUB_SHA"
           git push origin "refs/tags/$DEBUG_TAG"
-
-      - name: Install GitHub CLI
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends gh
 
       - name: Publish prerelease
         env:
