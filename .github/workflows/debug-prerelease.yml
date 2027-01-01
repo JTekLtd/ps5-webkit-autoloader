@@ -1,0 +1,55 @@
+name: Build debug prerelease firmware
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source and submodules
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: ./install-deps.sh
+
+      - name: Build debug S3 and C3 firmware
+        run: make debug USB_DEBUG=1 BUILD_DIR="$GITHUB_WORKSPACE/build/debug" s3 c3
+
+      - name: Name firmware and generate checksums
+        run: |
+          set -euo pipefail
+          release_dir=release-assets
+          sha="$(git rev-parse --short=7 HEAD)"
+          tag="debug-${sha}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -p "$release_dir"
+          cp build/debug/s3/esp32-arduino.s3.merged.bin "$release_dir/ESP32-S3-debug-${sha}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.bin"
+          cp build/debug/c3/esp32-arduino.c3.merged.bin "$release_dir/ESP32-C3-debug-${sha}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.bin"
+          (cd "$release_dir" && sha256sum -- *.bin > SHA256SUMS.txt)
+          echo "DEBUG_TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Create debug tag
+        run: |
+          set -euo pipefail
+          git tag "$DEBUG_TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$DEBUG_TAG"
+
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$DEBUG_TAG" \
+            release-assets/*.bin \
+            release-assets/SHA256SUMS.txt \
+            --title "Debug prerelease $DEBUG_TAG" \
+            --notes "USB-debug S3 and C3 firmware built from commit $GITHUB_SHA." \
+            --prerelease \
+            --verify-tag

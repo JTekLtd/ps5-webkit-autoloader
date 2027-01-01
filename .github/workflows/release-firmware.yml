@@ -1,0 +1,87 @@
+name: Build and publish release firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to create from the default branch or publish if it already exists
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source and submodules
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Resolve release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          git check-ref-format "refs/tags/$RELEASE_TAG"
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; choose a new tag." >&2
+            exit 1
+          fi
+
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            echo "Building existing tag $RELEASE_TAG"
+            git checkout --detach "$RELEASE_TAG"
+          else
+            echo "Tag $RELEASE_TAG does not exist; building the default branch before creating it."
+          fi
+
+      - name: Install build dependencies
+        run: ./install-deps.sh
+
+      - name: Build S3 and C3 firmware
+        run: make s3 c3
+
+      - name: Name firmware and generate checksums
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          release_dir=release-assets
+          s3_sha="$(sha256sum build/s3/esp32-arduino.s3.merged.bin | awk '{print substr(tolower($1), 1, 7)}')"
+          c3_sha="$(sha256sum build/c3/esp32-arduino.c3.merged.bin | awk '{print substr(tolower($1), 1, 7)}')"
+          tag="$RELEASE_TAG"
+          mkdir -p "$release_dir"
+          cp build/s3/esp32-arduino.s3.merged.bin "$release_dir/esp32-s3.merged-${s3_sha}-${tag}.bin"
+          cp build/c3/esp32-arduino.c3.merged.bin "$release_dir/esp32-c3.merged-${c3_sha}-${tag}.bin"
+          (cd "$release_dir" && sha256sum -- *.bin > SHA256SUMS.txt)
+
+      - name: Create tag if needed
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            git tag "$RELEASE_TAG"
+            git push origin "refs/tags/$RELEASE_TAG"
+          fi
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          gh release create "$RELEASE_TAG" \
+            release-assets/*.bin \
+            release-assets/SHA256SUMS.txt \
+            --title "$RELEASE_TAG" \
+            --generate-notes \
+            --verify-tag

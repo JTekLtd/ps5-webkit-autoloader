@@ -34,11 +34,12 @@ Open the [PS5 / PS4 ESP32 Firmware Installer](https://owendswang.github.io/ps5-w
 
 - Arduino CLI
 - Arduino ESP32 core 2.0.11
-- ~~Arduino ESP8266 core 3.1.2 (required for `make 8266`)~~
+- GNU Make and a C/C++ toolchain (used to build `mklittlefs`)
 
-Install the Arduino CLI and required core:
+Initialize the submodules, then install the Arduino CLI, required core, and build tools:
 
 ```sh
+git submodule update --init --recursive
 ./install-deps.sh
 ```
 
@@ -65,7 +66,7 @@ The build copies `autoloader/` to a temporary `data/` directory, compresses the 
 - `build/s3/esp32-arduino.s3.merged.bin`: Intended to support ESP32-S3 series boards.
 - `build/c3/esp32-arduino.c3.merged.bin`: Intended to support ESP32-C3 series boards.
 
-Use `make pico`, `make s2`, `make s3`, `make c3`~~, `make 8266`~~, or `make clean` to build an individual target or clean generated files. ~~The ESP-12F target uses the Generic ESP8266 4 MB / 3 MB LittleFS layout and produces `build/8266/esp8266-arduino.esp12f.merged.bin`.~~
+Use `make pico`, `make s2`, `make s3`, `make c3`, or `make clean` to build an individual target or clean generated files.
 
 ## Manifest updates
 
